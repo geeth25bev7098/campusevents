@@ -139,10 +139,6 @@ public final class ApiDtos {
         String roleChoice
     ) {}
 
-    public record DemoLoginRequest(
-        @NotBlank @Email String email
-    ) {}
-
     public record SignupRequest(
         @NotBlank String name,
         @NotBlank @Email String email,

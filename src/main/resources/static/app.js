@@ -1016,20 +1016,6 @@
             Sign In as ${runtime.loginRoleChoice === 'admin' ? 'Administrator' : 'Student'}
           </button>
         </form>
-
-        <div class="demo-box">
-          <div class="demo-box-title">Quick Demo Access</div>
-          <div class="demo-actions">
-            <button type="button" class="demo-btn" data-action="demo-login" data-email="alex.chen@vitap.ac.in">
-              <strong>Student Account</strong>
-              <span>alex.chen@vitap.ac.in</span>
-            </button>
-            <button type="button" class="demo-btn" data-action="demo-login" data-email="admin@vitap.ac.in">
-              <strong>Admin Account</strong>
-              <span>admin@vitap.ac.in</span>
-            </button>
-          </div>
-        </div>
       `
       : `
         <h2 class="auth-card-title">Student Sign Up</h2>
@@ -2071,26 +2057,6 @@
         render();
         break;
 
-      case 'demo-login': {
-        const email = target.dataset.email;
-        try {
-          const auth = await apiJson('/api/auth/demo-login', {
-            method: 'POST',
-            body: JSON.stringify({ email })
-          });
-          writeTabSession(auth.user.id, auth.sessionId);
-          await refreshFromServer();
-          runtime.authError = '';
-          runtime.userTab = 'events';
-          runtime.adminTab = 'overview';
-          showToast(`Signed in as ${auth.user.name} (${auth.user.role === 'admin' ? 'Admin' : 'Student'})`);
-          render();
-        } catch (err) {
-          showToast(err.message, true);
-        }
-        break;
-      }
-
       case 'logout':
         await clearServerSession();
         await refreshFromServer().catch(() => {});
@@ -2271,24 +2237,12 @@
         break;
 
       case 'confirm-reset-demo': {
-        const current = getCurrentUser();
         try {
           await apiJson('/api/admin/reset-seed', { method: 'POST' });
+          writeTabSession(null, null);
           await refreshFromServer();
           closeModal();
-          if (current) {
-            const auth = await apiJson('/api/auth/demo-login', {
-              method: 'POST',
-              body: JSON.stringify({ email: current.email })
-            }).catch(() => null);
-            if (auth) {
-              writeTabSession(auth.user.id, auth.sessionId);
-              await refreshFromServer();
-            } else {
-              writeTabSession(null, null);
-            }
-          }
-          showToast('Sample campus data restored.');
+          showToast('Sample campus data restored. Please sign in.');
           render();
         } catch (err) {
           showToast(err.message, true);

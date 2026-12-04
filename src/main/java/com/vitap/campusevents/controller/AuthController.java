@@ -1,7 +1,6 @@
 package com.vitap.campusevents.controller;
 
 import com.vitap.campusevents.dto.ApiDtos.AuthResponse;
-import com.vitap.campusevents.dto.ApiDtos.DemoLoginRequest;
 import com.vitap.campusevents.dto.ApiDtos.LoginRequest;
 import com.vitap.campusevents.dto.ApiDtos.LogoutRequest;
 import com.vitap.campusevents.dto.ApiDtos.SessionDto;
@@ -65,16 +64,6 @@ public class AuthController {
                 "Role mismatch: this account is registered as " + label + ".");
         }
 
-        return createSession(user);
-    }
-
-    @PostMapping("/auth/demo-login")
-    public AuthResponse demoLogin(@Valid @RequestBody DemoLoginRequest req) {
-        CampusUser user = userRepo.findByEmailIgnoreCase(req.email().trim())
-            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Demo user not found."));
-        if (!user.isActive()) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Account is suspended.");
-        }
         return createSession(user);
     }
 
