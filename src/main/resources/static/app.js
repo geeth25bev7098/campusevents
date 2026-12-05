@@ -1,7 +1,6 @@
 /* ==========================================================================
-   Campus Events Portal — Frontend Application Logic
-   Supports both HTTP JSON persistence (/api/state via Server.java)
-   and standalone browser localStorage fallback.
+   VIT AP Campus Events Portal — Frontend Application Logic
+   Backed by Spring Boot REST APIs + MySQL 8.0 (Spring Data JPA)
    ========================================================================== */
 
 (() => {
