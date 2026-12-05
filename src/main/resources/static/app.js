@@ -257,6 +257,10 @@
     db: createSeedState(),
     serverMode: true,
     databaseEngine: 'MySQL 8.0 (JPA)',
+    googleClientId: '',
+    totalEventCount: 0,
+    openEventCount: 0,
+    totalRegistrationCount: 0,
     lastSnapshot: '',
     sessionUserId: null,
     sessionId: null,
@@ -394,9 +398,10 @@
   }
 
   async function apiJson(url, options = {}) {
+    const authHeaders = runtime.sessionId ? { 'X-Session-Id': runtime.sessionId } : {};
     const res = await fetch(url, {
       cache: 'no-store',
-      headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+      headers: { 'Content-Type': 'application/json', ...authHeaders, ...(options.headers || {}) },
       ...options
     });
     const text = await res.text();
@@ -421,11 +426,23 @@
       registrations: Array.isArray(data.registrations) ? data.registrations : []
     };
     const nextSessions = Array.isArray(data.activeSessions) ? data.activeSessions : [];
-    const snapshot = JSON.stringify({ nextDb, nextSessions });
+    const nextGoogleClientId = typeof data.googleClientId === 'string' ? data.googleClientId : '';
+    const snapshot = JSON.stringify({
+      nextDb,
+      nextSessions,
+      nextGoogleClientId,
+      totalEventCount: data.totalEventCount,
+      openEventCount: data.openEventCount,
+      totalRegistrationCount: data.totalRegistrationCount
+    });
     const changed = snapshot !== runtime.lastSnapshot;
     runtime.lastSnapshot = snapshot;
     runtime.db = nextDb;
     runtime.activeSessions = nextSessions;
+    runtime.googleClientId = nextGoogleClientId;
+    runtime.totalEventCount = typeof data.totalEventCount === 'number' ? data.totalEventCount : nextDb.events.length;
+    runtime.openEventCount = typeof data.openEventCount === 'number' ? data.openEventCount : 0;
+    runtime.totalRegistrationCount = typeof data.totalRegistrationCount === 'number' ? data.totalRegistrationCount : nextDb.registrations.length;
     if (data.databaseEngine) runtime.databaseEngine = data.databaseEngine;
     runtime.backendError = '';
     return changed;
@@ -976,14 +993,101 @@
     `);
   }
 
+  function openEditProfileModal(user) {
+    openModal('My Campus Profile', `
+      <form id="profile-form" class="auth-form">
+        <div class="field">
+          <label for="prof-name">Full Name</label>
+          <input class="input" id="prof-name" name="name" required value="${escapeHtml(user.name)}" />
+        </div>
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="prof-sid">Student / Staff ID</label>
+            <input class="input" id="prof-sid" name="studentId" required value="${escapeHtml(user.studentId || '')}" />
+          </div>
+          <div class="field">
+            <label for="prof-dept">Department &amp; Year</label>
+            <input class="input" id="prof-dept" name="department" required value="${escapeHtml(user.department || '')}" />
+          </div>
+        </div>
+      </form>
+    `, `
+      <button type="button" class="btn btn-outline" data-action="close-modal">Cancel</button>
+      <button type="submit" form="profile-form" class="btn btn-primary">Save Profile</button>
+    `);
+  }
+
+  async function handleGoogleCredential(response) {
+    if (!response || !response.credential) {
+      runtime.authError = 'Google Sign-In did not return a credential.';
+      render();
+      return;
+    }
+    try {
+      const auth = await apiJson('/api/auth/google', {
+        method: 'POST',
+        body: JSON.stringify({
+          idToken: response.credential,
+          roleChoice: runtime.loginRoleChoice
+        })
+      });
+      writeTabSession(auth.user.id, auth.sessionId);
+      await refreshFromServer();
+      runtime.authError = '';
+      runtime.userTab = 'events';
+      runtime.adminTab = 'overview';
+      showToast(`Signed in with Google as ${auth.user.name}!`);
+      render();
+    } catch (err) {
+      runtime.authError = err.message;
+      render();
+    }
+  }
+
+  function mountGoogleSignInButton(attempt = 0) {
+    const container = document.getElementById('google-signin-btn');
+    if (!container || !runtime.googleClientId) return;
+
+    if (!window.google?.accounts?.id) {
+      if (attempt < 20) {
+        setTimeout(() => mountGoogleSignInButton(attempt + 1), 250);
+      }
+      return;
+    }
+
+    container.innerHTML = '';
+    window.google.accounts.id.initialize({
+      client_id: runtime.googleClientId,
+      callback: handleGoogleCredential
+    });
+    window.google.accounts.id.renderButton(container, {
+      theme: 'outline',
+      size: 'large',
+      shape: 'rectangular',
+      text: runtime.authMode === 'signup' ? 'signup_with' : 'continue_with',
+      width: Math.min(392, container.parentElement?.clientWidth || 360)
+    });
+  }
+
   /* ------------------------------------------------------------------------
      Rendering: Login / Signup Page
      ------------------------------------------------------------------------ */
   function renderAuthPage() {
     const { settings } = runtime.db;
-    const totalEvents = runtime.db.events.length;
-    const openEvents = runtime.db.events.filter((e) => getEffectiveStatus(e) === 'Open').length;
-    const totalRegs = runtime.db.registrations.length;
+    const totalEvents = runtime.totalEventCount || runtime.db.events.length;
+    const openEvents = runtime.openEventCount || runtime.db.events.filter((e) => getEffectiveStatus(e) === 'Open').length;
+    const totalRegs = runtime.totalRegistrationCount || runtime.db.registrations.length;
+
+    const googleSectionHtml = runtime.googleClientId
+      ? `
+        <div class="auth-divider">or</div>
+        <div id="google-signin-btn" class="google-signin-wrap"></div>
+      `
+      : `
+        <div class="google-setup-note">
+          Google Sign-In is ready — set <code>GOOGLE_CLIENT_ID</code> in environment variables to display the Google button.
+        </div>
+      `;
 
     const authCardBody = runtime.authMode === 'login'
       ? `
@@ -1100,6 +1204,7 @@
               <button type="button" class="auth-tab ${runtime.authMode === 'signup' ? 'active' : ''}" data-action="switch-auth-mode" data-mode="signup">Create Account</button>
             </div>
             ${authCardBody}
+            ${googleSectionHtml}
           </div>
         </section>
       </div>
@@ -1746,7 +1851,8 @@
                 return `
                   <tr>
                     <td>
-                      <strong>${escapeHtml(u.name)}</strong> ${isSelf ? '<span class="badge badge-subtle">You</span>' : ''}<br/>
+                      <strong>${escapeHtml(u.name)}</strong> ${isSelf ? '<span class="badge badge-subtle">You</span>' : ''}
+                      <span class="badge badge-subtle" style="margin-left:4px;">${u.authProvider === 'google' ? 'Google' : 'Email'}</span><br/>
                       <span style="font-size:0.78rem; color:var(--navy-muted);">${escapeHtml(u.email)}</span>
                     </td>
                     <td>
@@ -1970,13 +2076,13 @@
               <span class="role-pill ${isAdmin ? 'role-pill-admin' : 'role-pill-user'}">
                 ${isAdmin ? 'Admin Console' : 'Student Portal'}
               </span>
-              <div class="user-chip">
+              <button type="button" class="user-chip" data-action="open-profile" title="Edit profile" style="border:1px solid rgba(244,237,224,0.22); cursor:pointer;">
                 <div class="user-avatar">${escapeHtml(initials(user.name))}</div>
-                <div class="user-meta">
+                <div class="user-meta" style="text-align:left;">
                   <strong>${escapeHtml(user.name)}</strong>
                   <span>${escapeHtml(user.studentId || user.email)}</span>
                 </div>
-              </div>
+              </button>
               <button type="button" class="btn btn-outline-cream btn-sm" data-action="logout">Sign Out</button>
             </div>
           </div>
@@ -2016,6 +2122,10 @@
     const selectionStart = document.activeElement?.selectionStart;
 
     root.innerHTML = user ? renderPortal(user) : renderAuthPage();
+
+    if (!user && runtime.googleClientId) {
+      mountGoogleSignInButton();
+    }
 
     if (activeId && ['user-event-search', 'admin-event-search', 'roster-search', 'admin-user-search'].includes(activeId)) {
       const el = document.getElementById(activeId);
@@ -2184,6 +2294,12 @@
       case 'open-create-user':
         openCreateUserModal();
         break;
+
+      case 'open-profile': {
+        const u = getCurrentUser();
+        if (u) openEditProfileModal(u);
+        break;
+      }
 
       case 'toggle-user-role': {
         const u = runtime.db.users.find((usr) => usr.id === target.dataset.userId);
@@ -2429,6 +2545,27 @@
         });
         await refreshFromServer();
         showToast('Portal name and custom domain updated!');
+        render();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+      return;
+    }
+
+    if (form.id === 'profile-form') {
+      const payload = {
+        name: String(fd.get('name') || '').trim(),
+        studentId: String(fd.get('studentId') || '').trim(),
+        department: String(fd.get('department') || '').trim()
+      };
+      try {
+        await apiJson('/api/auth/profile', {
+          method: 'PUT',
+          body: JSON.stringify(payload)
+        });
+        await refreshFromServer();
+        closeModal();
+        showToast('Campus profile updated!');
         render();
       } catch (err) {
         showToast(err.message, true);

@@ -639,6 +639,43 @@ a {
   color: var(--navy-muted);
 }
 
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 18px 0 14px;
+  color: var(--navy-muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.auth-divider::before,
+.auth-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background-color: var(--cream-border);
+}
+
+.google-signin-wrap {
+  display: flex;
+  justify-content: center;
+  min-height: 42px;
+}
+
+.google-setup-note {
+  margin-top: 16px;
+  padding: 10px 13px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--cream-border);
+  background-color: var(--cream);
+  font-size: 0.8rem;
+  color: var(--navy-muted);
+  text-align: center;
+}
+
 /* ==========================================================================
    Authenticated Shell (Header, Nav, Banner, Main, Footer)
    ========================================================================== */

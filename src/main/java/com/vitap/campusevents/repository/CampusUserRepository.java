@@ -7,6 +7,7 @@ import java.util.Optional;
 
 public interface CampusUserRepository extends JpaRepository<CampusUser, String> {
     Optional<CampusUser> findByEmailIgnoreCase(String email);
+    Optional<CampusUser> findFirstByGoogleSub(String googleSub);
     boolean existsByEmailIgnoreCase(String email);
     long countByRoleAndActiveTrue(String role);
 }

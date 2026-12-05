@@ -7,6 +7,7 @@ import com.vitap.campusevents.repository.CampusUserRepository;
 import com.vitap.campusevents.repository.EventRegistrationRepository;
 import com.vitap.campusevents.repository.UserSessionRepository;
 import com.vitap.campusevents.service.PasswordService;
+import com.vitap.campusevents.service.SessionAuthService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,26 +27,36 @@ public class UserController {
     private final EventRegistrationRepository regRepo;
     private final UserSessionRepository sessionRepo;
     private final PasswordService passwordService;
+    private final SessionAuthService sessionAuth;
 
     public UserController(
         CampusUserRepository userRepo,
         EventRegistrationRepository regRepo,
         UserSessionRepository sessionRepo,
-        PasswordService passwordService
+        PasswordService passwordService,
+        SessionAuthService sessionAuth
     ) {
         this.userRepo = userRepo;
         this.regRepo = regRepo;
         this.sessionRepo = sessionRepo;
         this.passwordService = passwordService;
+        this.sessionAuth = sessionAuth;
     }
 
     @GetMapping
-    public List<UserDto> listUsers() {
+    public List<UserDto> listUsers(
+        @RequestHeader(value = "X-Session-Id", required = false) String sessionId
+    ) {
+        sessionAuth.requireAdmin(sessionId);
         return userRepo.findAll().stream().map(UserDto::from).toList();
     }
 
     @PostMapping
-    public UserDto createUser(@Valid @RequestBody CreateUserRequest req) {
+    public UserDto createUser(
+        @RequestHeader(value = "X-Session-Id", required = false) String sessionId,
+        @Valid @RequestBody CreateUserRequest req
+    ) {
+        sessionAuth.requireAdmin(sessionId);
         String email = req.email().trim().toLowerCase();
         if (userRepo.existsByEmailIgnoreCase(email)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "An account with that email already exists.");
@@ -59,6 +70,7 @@ public class UserController {
         user.setDepartment(req.department().trim());
         user.setRole("admin".equalsIgnoreCase(req.role()) ? "admin" : "user");
         user.setActive(true);
+        user.setAuthProvider("local");
         user.setPasswordHash(passwordService.hash(req.password()));
         user.setCreatedAt(Instant.now());
 
@@ -66,7 +78,11 @@ public class UserController {
     }
 
     @PatchMapping("/{id}/role")
-    public UserDto toggleRole(@PathVariable String id) {
+    public UserDto toggleRole(
+        @RequestHeader(value = "X-Session-Id", required = false) String sessionId,
+        @PathVariable String id
+    ) {
+        sessionAuth.requireAdmin(sessionId);
         CampusUser user = userRepo.findById(id)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found."));
 
@@ -84,7 +100,11 @@ public class UserController {
 
     @PatchMapping("/{id}/active")
     @Transactional
-    public UserDto toggleActive(@PathVariable String id) {
+    public UserDto toggleActive(
+        @RequestHeader(value = "X-Session-Id", required = false) String sessionId,
+        @PathVariable String id
+    ) {
+        sessionAuth.requireAdmin(sessionId);
         CampusUser user = userRepo.findById(id)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found."));
 
@@ -104,7 +124,11 @@ public class UserController {
 
     @DeleteMapping("/{id}")
     @Transactional
-    public Map<String, Boolean> deleteUser(@PathVariable String id) {
+    public Map<String, Boolean> deleteUser(
+        @RequestHeader(value = "X-Session-Id", required = false) String sessionId,
+        @PathVariable String id
+    ) {
+        sessionAuth.requireAdmin(sessionId);
         CampusUser user = userRepo.findById(id)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found."));
 

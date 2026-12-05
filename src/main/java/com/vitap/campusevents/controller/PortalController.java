@@ -6,7 +6,9 @@ import com.vitap.campusevents.model.CampusUser;
 import com.vitap.campusevents.model.PortalSettings;
 import com.vitap.campusevents.model.UserSession;
 import com.vitap.campusevents.repository.*;
+import com.vitap.campusevents.service.GoogleAuthService;
 import com.vitap.campusevents.service.SeedDataService;
+import com.vitap.campusevents.service.SessionAuthService;
 import jakarta.validation.Valid;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
@@ -26,6 +28,8 @@ public class PortalController {
     private final PortalSettingsRepository settingsRepo;
     private final UserSessionRepository sessionRepo;
     private final SeedDataService seedService;
+    private final GoogleAuthService googleAuthService;
+    private final SessionAuthService sessionAuth;
 
     public PortalController(
         CampusUserRepository userRepo,
@@ -33,7 +37,9 @@ public class PortalController {
         EventRegistrationRepository regRepo,
         PortalSettingsRepository settingsRepo,
         UserSessionRepository sessionRepo,
-        SeedDataService seedService
+        SeedDataService seedService,
+        GoogleAuthService googleAuthService,
+        SessionAuthService sessionAuth
     ) {
         this.userRepo = userRepo;
         this.eventRepo = eventRepo;
@@ -41,39 +47,85 @@ public class PortalController {
         this.settingsRepo = settingsRepo;
         this.sessionRepo = sessionRepo;
         this.seedService = seedService;
+        this.googleAuthService = googleAuthService;
+        this.sessionAuth = sessionAuth;
     }
 
     @GetMapping("/bootstrap")
     @Transactional
-    public BootstrapResponse bootstrap(@RequestParam(required = false) String sessionId) {
+    public BootstrapResponse bootstrap(
+        @RequestParam(required = false) String sessionId,
+        @RequestHeader(value = "X-Session-Id", required = false) String headerSessionId
+    ) {
         sessionRepo.deleteByLastSeenAtBefore(Instant.now().minus(60, ChronoUnit.SECONDS));
 
-        boolean sessionValid = false;
-        if (sessionId != null && !sessionId.isBlank()) {
-            UserSession ses = sessionRepo.findBySessionId(sessionId).orElse(null);
+        String sid = (headerSessionId != null && !headerSessionId.isBlank()) ? headerSessionId : sessionId;
+        UserSession activeSession = null;
+        if (sid != null && !sid.isBlank()) {
+            UserSession ses = sessionRepo.findBySessionId(sid).orElse(null);
             if (ses != null && ses.getUser().isActive()) {
                 ses.setLastSeenAt(Instant.now());
                 sessionRepo.save(ses);
-                sessionValid = true;
+                activeSession = ses;
             }
         }
 
         PortalSettings settings = seedService.getOrCreateSettings();
-        List<UserDto> users = userRepo.findAll().stream().map(UserDto::from).toList();
-        List<EventDto> events = eventRepo.findAllByOrderByEventDateAscCreatedAtDesc().stream()
-            .map(EventDto::from).toList();
+        List<CampusEvent> allEvents = eventRepo.findAllByOrderByEventDateAscCreatedAtDesc();
+        long totalEvents = allEvents.size();
+        long openEvents = allEvents.stream().filter(e -> "Open".equalsIgnoreCase(e.getStatus())).count();
+        long totalRegs = regRepo.count();
+
+        boolean sessionValid = activeSession != null;
+        if (!sessionValid) {
+            return new BootstrapResponse(
+                SettingsDto.from(settings),
+                List.of(),
+                List.of(),
+                List.of(),
+                List.of(),
+                false,
+                "MySQL 8.0 (JPA)",
+                googleAuthService.getClientId(),
+                totalEvents,
+                openEvents,
+                totalRegs
+            );
+        }
+
+        CampusUser current = activeSession.getUser();
+        boolean isAdmin = "admin".equals(current.getRole());
+
+        List<UserDto> users = isAdmin
+            ? userRepo.findAll().stream().map(UserDto::from).toList()
+            : List.of(UserDto.from(current));
+        List<EventDto> events = allEvents.stream().map(EventDto::from).toList();
         List<RegistrationDto> regs = regRepo.findAllByOrderByRegisteredAtDesc().stream()
             .map(RegistrationDto::from).toList();
-        List<SessionDto> sessions = sessionRepo.findAllByOrderByLoginAtDesc().stream()
-            .map(SessionDto::from).toList();
+        List<SessionDto> sessions = isAdmin
+            ? sessionRepo.findAllByOrderByLoginAtDesc().stream().map(SessionDto::from).toList()
+            : List.of();
 
         return new BootstrapResponse(
-            SettingsDto.from(settings), users, events, regs, sessions, sessionValid, "MySQL 8.0 (JPA)"
+            SettingsDto.from(settings),
+            users,
+            events,
+            regs,
+            sessions,
+            true,
+            "MySQL 8.0 (JPA)",
+            googleAuthService.getClientId(),
+            totalEvents,
+            openEvents,
+            totalRegs
         );
     }
 
     @GetMapping("/overview")
-    public OverviewResponse overview() {
+    public OverviewResponse overview(
+        @RequestHeader(value = "X-Session-Id", required = false) String sessionId
+    ) {
+        sessionAuth.requireAdmin(sessionId);
         List<CampusEvent> events = eventRepo.findAll();
         long totalEvents = events.size();
         long openEvents = events.stream().filter(e -> "Open".equalsIgnoreCase(e.getStatus())).count();
@@ -100,7 +152,11 @@ public class PortalController {
     }
 
     @PutMapping("/settings")
-    public SettingsDto updateSettings(@Valid @RequestBody SettingsUpdateRequest req) {
+    public SettingsDto updateSettings(
+        @RequestHeader(value = "X-Session-Id", required = false) String sessionId,
+        @Valid @RequestBody SettingsUpdateRequest req
+    ) {
+        sessionAuth.requireAdmin(sessionId);
         PortalSettings s = seedService.getOrCreateSettings();
         s.setPageName(req.pageName().trim());
         s.setInstitutionName(req.institutionName().trim());
@@ -111,7 +167,10 @@ public class PortalController {
     }
 
     @PostMapping("/admin/reset-seed")
-    public Map<String, Boolean> resetSeed() {
+    public Map<String, Boolean> resetSeed(
+        @RequestHeader(value = "X-Session-Id", required = false) String sessionId
+    ) {
+        sessionAuth.requireAdmin(sessionId);
         seedService.resetSeedData();
         return Map.of("ok", true);
     }

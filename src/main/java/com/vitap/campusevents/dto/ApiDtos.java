@@ -26,13 +26,14 @@ public final class ApiDtos {
         String department,
         String role,
         boolean active,
+        String authProvider,
         Instant createdAt
     ) {
         public static UserDto from(CampusUser u) {
             return new UserDto(
                 u.getId(), u.getName(), u.getEmail(),
                 u.getStudentId(), u.getDepartment(),
-                u.getRole(), u.isActive(), u.getCreatedAt()
+                u.getRole(), u.isActive(), u.getAuthProvider(), u.getCreatedAt()
             );
         }
     }
@@ -112,7 +113,11 @@ public final class ApiDtos {
         List<RegistrationDto> registrations,
         List<SessionDto> activeSessions,
         boolean sessionValid,
-        String databaseEngine
+        String databaseEngine,
+        String googleClientId,
+        long totalEventCount,
+        long openEventCount,
+        long totalRegistrationCount
     ) {}
 
     public record AuthResponse(
@@ -137,6 +142,17 @@ public final class ApiDtos {
         @NotBlank @Email String email,
         @NotBlank String password,
         String roleChoice
+    ) {}
+
+    public record GoogleLoginRequest(
+        @NotBlank String idToken,
+        String roleChoice
+    ) {}
+
+    public record UpdateProfileRequest(
+        @NotBlank String name,
+        @NotBlank String studentId,
+        @NotBlank String department
     ) {}
 
     public record SignupRequest(

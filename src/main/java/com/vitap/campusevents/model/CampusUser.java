@@ -21,8 +21,14 @@ public class CampusUser {
     @Column(length = 160, nullable = false, unique = true)
     private String email;
 
-    @Column(name = "password_hash", length = 255, nullable = false)
+    @Column(name = "password_hash", length = 255)
     private String passwordHash;
+
+    @Column(name = "auth_provider", length = 20)
+    private String authProvider = "local";
+
+    @Column(name = "google_sub", length = 128)
+    private String googleSub;
 
     @Column(name = "student_id", length = 64, nullable = false)
     private String studentId;
@@ -50,6 +56,12 @@ public class CampusUser {
 
     public String getPasswordHash() { return passwordHash; }
     public void setPasswordHash(String passwordHash) { this.passwordHash = passwordHash; }
+
+    public String getAuthProvider() { return authProvider != null ? authProvider : "local"; }
+    public void setAuthProvider(String authProvider) { this.authProvider = authProvider; }
+
+    public String getGoogleSub() { return googleSub; }
+    public void setGoogleSub(String googleSub) { this.googleSub = googleSub; }
 
     public String getStudentId() { return studentId; }
     public void setStudentId(String studentId) { this.studentId = studentId; }

@@ -7,6 +7,7 @@ import com.vitap.campusevents.model.EventRegistration;
 import com.vitap.campusevents.repository.CampusEventRepository;
 import com.vitap.campusevents.repository.CampusUserRepository;
 import com.vitap.campusevents.repository.EventRegistrationRepository;
+import com.vitap.campusevents.service.SessionAuthService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,27 +28,37 @@ public class EventController {
     private final CampusEventRepository eventRepo;
     private final CampusUserRepository userRepo;
     private final EventRegistrationRepository regRepo;
+    private final SessionAuthService sessionAuth;
     private final SecureRandom random = new SecureRandom();
 
     public EventController(
         CampusEventRepository eventRepo,
         CampusUserRepository userRepo,
-        EventRegistrationRepository regRepo
+        EventRegistrationRepository regRepo,
+        SessionAuthService sessionAuth
     ) {
         this.eventRepo = eventRepo;
         this.userRepo = userRepo;
         this.regRepo = regRepo;
+        this.sessionAuth = sessionAuth;
     }
 
     @GetMapping("/events")
-    public List<EventDto> listEvents() {
+    public List<EventDto> listEvents(
+        @RequestHeader(value = "X-Session-Id", required = false) String sessionId
+    ) {
+        sessionAuth.requireUser(sessionId);
         return eventRepo.findAllByOrderByEventDateAscCreatedAtDesc().stream()
             .map(EventDto::from)
             .toList();
     }
 
     @PostMapping("/events")
-    public EventDto createEvent(@Valid @RequestBody EventUpsertRequest req) {
+    public EventDto createEvent(
+        @RequestHeader(value = "X-Session-Id", required = false) String sessionId,
+        @Valid @RequestBody EventUpsertRequest req
+    ) {
+        sessionAuth.requireAdmin(sessionId);
         CampusEvent evt = new CampusEvent();
         evt.setId("evt-" + UUID.randomUUID().toString().substring(0, 8));
         evt.setCreatedAt(Instant.now());
@@ -56,7 +67,12 @@ public class EventController {
     }
 
     @PutMapping("/events/{id}")
-    public EventDto updateEvent(@PathVariable String id, @Valid @RequestBody EventUpsertRequest req) {
+    public EventDto updateEvent(
+        @RequestHeader(value = "X-Session-Id", required = false) String sessionId,
+        @PathVariable String id,
+        @Valid @RequestBody EventUpsertRequest req
+    ) {
+        sessionAuth.requireAdmin(sessionId);
         CampusEvent evt = eventRepo.findById(id)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Event not found."));
         applyEventFields(evt, req);
@@ -64,7 +80,12 @@ public class EventController {
     }
 
     @PatchMapping("/events/{id}/status")
-    public EventDto updateStatus(@PathVariable String id, @Valid @RequestBody EventStatusRequest req) {
+    public EventDto updateStatus(
+        @RequestHeader(value = "X-Session-Id", required = false) String sessionId,
+        @PathVariable String id,
+        @Valid @RequestBody EventStatusRequest req
+    ) {
+        sessionAuth.requireAdmin(sessionId);
         CampusEvent evt = eventRepo.findById(id)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Event not found."));
         evt.setStatus(req.status());
@@ -73,7 +94,11 @@ public class EventController {
 
     @DeleteMapping("/events/{id}")
     @Transactional
-    public Map<String, Boolean> deleteEvent(@PathVariable String id) {
+    public Map<String, Boolean> deleteEvent(
+        @RequestHeader(value = "X-Session-Id", required = false) String sessionId,
+        @PathVariable String id
+    ) {
+        sessionAuth.requireAdmin(sessionId);
         if (!eventRepo.existsById(id)) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Event not found.");
         }
@@ -83,7 +108,11 @@ public class EventController {
     }
 
     @GetMapping("/events/{eventId}/participants")
-    public List<RegistrationDto> getParticipants(@PathVariable String eventId) {
+    public List<RegistrationDto> getParticipants(
+        @RequestHeader(value = "X-Session-Id", required = false) String sessionId,
+        @PathVariable String eventId
+    ) {
+        sessionAuth.requireAdmin(sessionId);
         return regRepo.findByEvent_IdOrderByRegisteredAtDesc(eventId).stream()
             .map(RegistrationDto::from)
             .toList();
@@ -91,7 +120,20 @@ public class EventController {
 
     @PostMapping("/events/{eventId}/register")
     @Transactional
-    public RegistrationDto register(@PathVariable String eventId, @Valid @RequestBody RegisterEventRequest req) {
+    public RegistrationDto register(
+        @RequestHeader(value = "X-Session-Id", required = false) String sessionId,
+        @PathVariable String eventId,
+        @Valid @RequestBody RegisterEventRequest req
+    ) {
+        CampusUser actor = sessionAuth.requireUser(sessionId);
+        boolean isAdmin = "admin".equals(actor.getRole());
+        if (!isAdmin && !actor.getId().equals(req.userId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You can only register your own account.");
+        }
+        if (req.adminOverride() && !isAdmin) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Administrator access required.");
+        }
+
         CampusEvent evt = eventRepo.findById(eventId)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Event not found."));
         CampusUser user = userRepo.findById(req.userId())
@@ -116,13 +158,21 @@ public class EventController {
         reg.setUser(user);
         reg.setPassCode(nextPassCode(evt.getPassPrefix()));
         reg.setRegisteredAt(Instant.now());
-        reg.setCheckedIn(req.checkedIn());
+        reg.setCheckedIn(isAdmin && req.checkedIn());
         return RegistrationDto.from(regRepo.save(reg));
     }
 
     @DeleteMapping("/events/{eventId}/register/{userId}")
     @Transactional
-    public Map<String, Boolean> cancelRegistration(@PathVariable String eventId, @PathVariable String userId) {
+    public Map<String, Boolean> cancelRegistration(
+        @RequestHeader(value = "X-Session-Id", required = false) String sessionId,
+        @PathVariable String eventId,
+        @PathVariable String userId
+    ) {
+        CampusUser actor = sessionAuth.requireUser(sessionId);
+        if (!"admin".equals(actor.getRole()) && !actor.getId().equals(userId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You can only cancel your own registration.");
+        }
         EventRegistration reg = regRepo.findByEvent_IdAndUser_Id(eventId, userId)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Registration not found."));
         regRepo.delete(reg);
@@ -130,7 +180,11 @@ public class EventController {
     }
 
     @PatchMapping("/registrations/{id}/checkin")
-    public RegistrationDto toggleCheckIn(@PathVariable String id) {
+    public RegistrationDto toggleCheckIn(
+        @RequestHeader(value = "X-Session-Id", required = false) String sessionId,
+        @PathVariable String id
+    ) {
+        sessionAuth.requireAdmin(sessionId);
         EventRegistration reg = regRepo.findById(id)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Registration not found."));
         reg.setCheckedIn(!reg.isCheckedIn());
@@ -138,7 +192,11 @@ public class EventController {
     }
 
     @DeleteMapping("/registrations/{id}")
-    public Map<String, Boolean> removeRegistration(@PathVariable String id) {
+    public Map<String, Boolean> removeRegistration(
+        @RequestHeader(value = "X-Session-Id", required = false) String sessionId,
+        @PathVariable String id
+    ) {
+        sessionAuth.requireAdmin(sessionId);
         if (!regRepo.existsById(id)) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Registration not found.");
         }
