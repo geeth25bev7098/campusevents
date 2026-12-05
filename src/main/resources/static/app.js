@@ -1063,7 +1063,7 @@
       theme: 'outline',
       size: 'large',
       shape: 'rectangular',
-      text: runtime.authMode === 'signup' ? 'signup_with' : 'continue_with',
+      text: 'signin_with',
       width: Math.min(392, container.parentElement?.clientWidth || 360)
     });
   }
@@ -1119,6 +1119,7 @@
             Sign In as ${runtime.loginRoleChoice === 'admin' ? 'Administrator' : 'Student'}
           </button>
         </form>
+        ${googleSectionHtml}
       `
       : `
         <h2 class="auth-card-title">Student Sign Up</h2>
@@ -1203,7 +1204,6 @@
               <button type="button" class="auth-tab ${runtime.authMode === 'signup' ? 'active' : ''}" data-action="switch-auth-mode" data-mode="signup">Create Account</button>
             </div>
             ${authCardBody}
-            ${googleSectionHtml}
           </div>
         </section>
       </div>
@@ -2122,7 +2122,7 @@
 
     root.innerHTML = user ? renderPortal(user) : renderAuthPage();
 
-    if (!user && runtime.googleClientId) {
+    if (!user && runtime.authMode === 'login' && runtime.googleClientId) {
       mountGoogleSignInButton();
     }
 

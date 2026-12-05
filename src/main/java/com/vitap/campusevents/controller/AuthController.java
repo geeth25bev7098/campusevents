@@ -92,9 +92,10 @@ public class AuthController {
 
         if (user == null) {
             boolean isAdmin = googleAuthService.isPreconfiguredAdmin(info.email());
-            if ("admin".equals(req.roleChoice()) && !isAdmin) {
-                throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-                    "New Google accounts must sign in as Student / User first; an Admin can promote you under Users & Roles.");
+            if (!isAdmin) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND,
+                    "No campus account found for " + info.email()
+                        + ". Please create your account first on the Create Account tab, then sign in with Google.");
             }
             user = new CampusUser();
             user.setId("usr-" + UUID.randomUUID().toString().substring(0, 8));
@@ -102,9 +103,9 @@ public class AuthController {
             user.setEmail(info.email());
             user.setGoogleSub(info.sub());
             user.setAuthProvider("google");
-            user.setStudentId("VITAP-G-" + UUID.randomUUID().toString().substring(0, 4).toUpperCase());
-            user.setDepartment("VIT AP Student");
-            user.setRole(isAdmin ? "admin" : "user");
+            user.setStudentId("STAFF-" + UUID.randomUUID().toString().substring(0, 4).toUpperCase());
+            user.setDepartment("Administration");
+            user.setRole("admin");
             user.setActive(true);
             user.setPasswordHash(null);
             user.setCreatedAt(Instant.now());
