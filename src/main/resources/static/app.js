@@ -266,6 +266,9 @@
     activeSessions: [],
     syncInFlight: false,
     backendError: '',
+    pendingCheckInCode: '',
+    scannerStream: null,
+    scannerRafId: 0,
     authMode: 'login',       // 'login' | 'signup'
     loginRoleChoice: 'user', // 'user' | 'admin'
     authError: '',
@@ -576,7 +579,19 @@
     root.setAttribute('aria-hidden', 'false');
   }
 
+  function stopCameraScanner() {
+    if (runtime.scannerRafId) {
+      cancelAnimationFrame(runtime.scannerRafId);
+      runtime.scannerRafId = 0;
+    }
+    if (runtime.scannerStream) {
+      runtime.scannerStream.getTracks().forEach((t) => t.stop());
+      runtime.scannerStream = null;
+    }
+  }
+
   function closeModal() {
+    stopCameraScanner();
     const root = document.getElementById('modal-root');
     root.classList.remove('open');
     root.setAttribute('aria-hidden', 'true');
@@ -768,9 +783,188 @@
 
   function buildQrPayload(evt, reg) {
     const { customDomain } = runtime.db.settings;
-    const urlPayload = `https://${customDomain}/checkin?code=${reg.passCode}`;
+    const base = window.location.protocol.startsWith('http')
+      ? window.location.origin
+      : `https://${customDomain}`;
+    const urlPayload = `${base}/checkin?code=${reg.passCode}`;
     if (urlPayload.length <= 106) return urlPayload;
     return `VITAP:${reg.passCode}`;
+  }
+
+  function playScanChime() {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(880, ctx.currentTime);
+      gain.gain.setValueAtTime(0.08, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.16);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.16);
+    } catch (_) {}
+  }
+
+  async function processPendingCheckIn() {
+    const code = runtime.pendingCheckInCode;
+    if (!code) return;
+    const user = getCurrentUser();
+    if (!user) return;
+
+    runtime.pendingCheckInCode = '';
+    if (user.role !== 'admin') {
+      showToast('Admin sign-in is required to mark QR attendance.', true);
+      return;
+    }
+
+    try {
+      const res = await apiJson('/api/registrations/checkin-by-code', {
+        method: 'POST',
+        body: JSON.stringify({ code })
+      });
+      await refreshFromServer();
+      runtime.adminTab = 'participants';
+      if (res.registration?.eventId) {
+        runtime.selectedRosterEventId = res.registration.eventId;
+      }
+      playScanChime();
+      showToast(
+        res.alreadyCheckedIn
+          ? `${res.userName} (${res.studentId}) is already marked Present for ${res.eventTitle}.`
+          : `Marked Present: ${res.userName} (${res.studentId}) — ${res.eventTitle}!`
+      );
+      render();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  function openCameraScannerModal(eventId = null) {
+    const evt = eventId ? runtime.db.events.find((e) => e.id === eventId) : null;
+    const scopeLabel = evt ? `Scanning for: ${evt.title}` : 'Scanning across all campus events';
+
+    openModal('Live QR Check-In Scanner', `
+      <p style="margin:0 0 12px; font-size:0.88rem; color:var(--navy-muted);">${escapeHtml(scopeLabel)}</p>
+      <div class="qr-scanner-frame">
+        <video id="qr-video" class="qr-scanner-video" autoplay playsinline muted></video>
+        <div class="qr-scanner-reticle"></div>
+      </div>
+      <div id="qr-scan-status" class="qr-scan-status">Starting camera...</div>
+      <form id="scanner-manual-form" class="qr-checkin-bar" style="justify-content:center;" data-event-id="${escapeHtml(eventId || '')}">
+        <input class="input" name="code" required placeholder="Or enter code manually (VITAP-1042)" />
+        <button type="submit" class="btn btn-primary btn-sm">Mark Present</button>
+      </form>
+    `, `
+      <button type="button" class="btn btn-outline" data-action="close-modal">Done Scanning</button>
+    `);
+
+    startLiveCameraScan(eventId);
+  }
+
+  async function startLiveCameraScan(eventId) {
+    const video = document.getElementById('qr-video');
+    const statusEl = document.getElementById('qr-scan-status');
+    if (!video || !statusEl) return;
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      statusEl.className = 'qr-scan-status error';
+      statusEl.textContent = 'Camera access requires HTTPS or localhost. Use manual code entry below.';
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' } },
+        audio: false
+      });
+      if (!document.getElementById('qr-video')) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      runtime.scannerStream = stream;
+      video.srcObject = stream;
+      await video.play();
+      statusEl.className = 'qr-scan-status';
+      statusEl.textContent = 'Point camera at student Event QR Code — attendance marks automatically.';
+    } catch (err) {
+      statusEl.className = 'qr-scan-status error';
+      statusEl.textContent = 'Camera permission denied or unavailable. Enter the ticket code below.';
+      return;
+    }
+
+    const detector = ('BarcodeDetector' in window)
+      ? new window.BarcodeDetector({ formats: ['qr_code'] })
+      : null;
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+
+    let lastCode = '';
+    let lastTime = 0;
+    let busy = false;
+    let lastFrameAt = 0;
+
+    const handleDetected = async (rawValue) => {
+      const now = Date.now();
+      if (busy || !rawValue) return;
+      if (rawValue === lastCode && now - lastTime < 2500) return;
+
+      busy = true;
+      lastCode = rawValue;
+      lastTime = now;
+
+      try {
+        const endpoint = eventId
+          ? `/api/events/${encodeURIComponent(eventId)}/checkin-by-code`
+          : '/api/registrations/checkin-by-code';
+        const res = await apiJson(endpoint, {
+          method: 'POST',
+          body: JSON.stringify({ code: rawValue })
+        });
+        playScanChime();
+        statusEl.className = 'qr-scan-status success';
+        statusEl.textContent = res.alreadyCheckedIn
+          ? `Already Checked In: ${res.userName} (${res.studentId}) — ${res.eventTitle}`
+          : `Marked Present: ${res.userName} (${res.studentId}) — ${res.eventTitle}`;
+        await refreshFromServer();
+        showToast(statusEl.textContent);
+      } catch (err) {
+        statusEl.className = 'qr-scan-status error';
+        statusEl.textContent = err.message;
+      } finally {
+        busy = false;
+      }
+    };
+
+    const tick = async (ts) => {
+      if (!runtime.scannerStream || !document.getElementById('qr-video')) return;
+      if (ts - lastFrameAt >= 160 && video.readyState >= 2 && !busy) {
+        lastFrameAt = ts;
+        try {
+          if (detector) {
+            const barcodes = await detector.detect(video);
+            if (barcodes && barcodes.length > 0 && barcodes[0].rawValue) {
+              await handleDetected(barcodes[0].rawValue);
+            }
+          } else if (typeof window.jsQR === 'function' && video.videoWidth > 0) {
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+            const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            const found = window.jsQR(imgData.data, imgData.width, imgData.height);
+            if (found && found.data) {
+              await handleDetected(found.data);
+            }
+          }
+        } catch (_) {}
+      }
+      runtime.scannerRafId = requestAnimationFrame(tick);
+    };
+
+    runtime.scannerRafId = requestAnimationFrame(tick);
   }
 
   function openPassModal(eventId) {
@@ -1052,6 +1246,7 @@
       runtime.adminTab = 'overview';
       showToast(`Signed in with Google as ${auth.user.name}!`);
       render();
+      await processPendingCheckIn();
     } catch (err) {
       runtime.authError = err.message;
       render();
@@ -1536,6 +1731,7 @@
         </div>
         <div style="display:flex; gap:10px; flex-wrap:wrap;">
           <button type="button" class="btn btn-cream" data-action="open-create-event">+ Add New Event</button>
+          <button type="button" class="btn btn-outline-cream" data-action="open-qr-scanner">Scan QR Camera</button>
           <button type="button" class="btn btn-outline-cream" data-action="switch-admin-tab" data-tab="participants">View Rosters</button>
         </div>
       </section>
@@ -1764,7 +1960,8 @@
               </p>
             </div>
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
-              <button type="button" class="btn btn-primary btn-sm" data-action="open-add-participant" data-event-id="${escapeHtml(activeEvt.id)}">+ Add Participant</button>
+              <button type="button" class="btn btn-primary btn-sm" data-action="open-qr-scanner" data-event-id="${escapeHtml(activeEvt.id)}">Scan QR Camera</button>
+              <button type="button" class="btn btn-outline btn-sm" data-action="open-add-participant" data-event-id="${escapeHtml(activeEvt.id)}">+ Add Participant</button>
               <button type="button" class="btn btn-outline btn-sm" data-action="export-roster" data-event-id="${escapeHtml(activeEvt.id)}">Export CSV</button>
             </div>
           </div>
@@ -2171,6 +2368,7 @@
     switch (action) {
       case 'close-modal':
         closeModal();
+        render();
         break;
 
       case 'switch-auth-mode':
@@ -2307,6 +2505,10 @@
 
       case 'open-add-participant':
         openAddParticipantModal(target.dataset.eventId);
+        break;
+
+      case 'open-qr-scanner':
+        openCameraScannerModal(target.dataset.eventId || null);
         break;
 
       case 'export-roster':
@@ -2449,6 +2651,7 @@
         runtime.adminTab = 'overview';
         showToast(`Welcome, ${auth.user.name}!`);
         render();
+        await processPendingCheckIn();
       } catch (err) {
         runtime.authError = err.message;
         render();
@@ -2603,24 +2806,37 @@
       return;
     }
 
-    if (form.id === 'qr-checkin-form') {
+    if (form.id === 'qr-checkin-form' || form.id === 'scanner-manual-form') {
       const eventId = form.dataset.eventId;
       const code = String(fd.get('code') || '').trim();
       if (!code) return;
       try {
-        const res = await apiJson(`/api/events/${encodeURIComponent(eventId)}/checkin-by-code`, {
+        const endpoint = eventId
+          ? `/api/events/${encodeURIComponent(eventId)}/checkin-by-code`
+          : '/api/registrations/checkin-by-code';
+        const res = await apiJson(endpoint, {
           method: 'POST',
           body: JSON.stringify({ code })
         });
         await refreshFromServer();
         form.reset();
-        showToast(
-          res.alreadyCheckedIn
-            ? `${res.userName} (${res.studentId}) is already checked in.`
-            : `Verified & checked in ${res.userName} (${res.studentId})!`
-        );
-        render();
+        playScanChime();
+        const msg = res.alreadyCheckedIn
+          ? `${res.userName} (${res.studentId}) is already checked in.`
+          : `Marked Present: ${res.userName} (${res.studentId})!`;
+        const statusEl = document.getElementById('qr-scan-status');
+        if (statusEl) {
+          statusEl.className = 'qr-scan-status success';
+          statusEl.textContent = msg;
+        }
+        showToast(msg);
+        if (form.id === 'qr-checkin-form') render();
       } catch (err) {
+        const statusEl = document.getElementById('qr-scan-status');
+        if (statusEl) {
+          statusEl.className = 'qr-scan-status error';
+          statusEl.textContent = err.message;
+        }
         showToast(err.message, true);
       }
     }
@@ -2634,8 +2850,19 @@
      Bootstrap
      ------------------------------------------------------------------------ */
   (async function init() {
+    const params = new URLSearchParams(window.location.search);
+    const qrCodeParam = params.get('code');
+    if (qrCodeParam) {
+      runtime.pendingCheckInCode = qrCodeParam.trim();
+      window.history.replaceState({}, '', '/');
+    }
     await loadInitialState();
+    if (runtime.pendingCheckInCode && !getCurrentUser()) {
+      runtime.loginRoleChoice = 'admin';
+      runtime.authError = `Sign in as Campus Admin to mark QR ticket "${runtime.pendingCheckInCode}" as Present.`;
+    }
     render();
     startRealtimeSync();
+    await processPendingCheckIn();
   })();
 })();

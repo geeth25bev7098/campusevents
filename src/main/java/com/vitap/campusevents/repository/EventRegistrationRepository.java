@@ -20,6 +20,9 @@ public interface EventRegistrationRepository extends JpaRepository<EventRegistra
     @EntityGraph(attributePaths = {"event", "user"})
     Optional<EventRegistration> findByEvent_IdAndPassCodeIgnoreCase(String eventId, String passCode);
 
+    @EntityGraph(attributePaths = {"event", "user"})
+    Optional<EventRegistration> findByPassCodeIgnoreCase(String passCode);
+
     long countByEvent_Id(String eventId);
 
     boolean existsByPassCode(String passCode);

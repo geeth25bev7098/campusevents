@@ -193,7 +193,7 @@ public class EventController {
 
     @PostMapping("/events/{eventId}/checkin-by-code")
     @Transactional
-    public QrCheckInResponse checkInByQrCode(
+    public QrCheckInResponse checkInByEventAndQrCode(
         @RequestHeader(value = "X-Session-Id", required = false) String sessionId,
         @PathVariable String eventId,
         @Valid @RequestBody QrCheckInRequest req
@@ -204,6 +204,25 @@ public class EventController {
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
                 "No registration found for QR code \"" + code + "\" in this event."));
 
+        return markPresentAndBuildResponse(reg);
+    }
+
+    @PostMapping("/registrations/checkin-by-code")
+    @Transactional
+    public QrCheckInResponse checkInByGlobalQrCode(
+        @RequestHeader(value = "X-Session-Id", required = false) String sessionId,
+        @Valid @RequestBody QrCheckInRequest req
+    ) {
+        sessionAuth.requireAdmin(sessionId);
+        String code = extractCodeFromQr(req.code());
+        EventRegistration reg = regRepo.findByPassCodeIgnoreCase(code)
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                "No registration found for QR code \"" + code + "\"."));
+
+        return markPresentAndBuildResponse(reg);
+    }
+
+    private QrCheckInResponse markPresentAndBuildResponse(EventRegistration reg) {
         boolean already = reg.isCheckedIn();
         if (!already) {
             reg.setCheckedIn(true);
