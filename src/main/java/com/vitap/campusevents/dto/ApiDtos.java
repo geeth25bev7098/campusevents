@@ -189,6 +189,16 @@ public final class ApiDtos {
         boolean adminOverride
     ) {}
 
+    public record QrCheckInRequest(@NotBlank String code) {}
+
+    public record QrCheckInResponse(
+        RegistrationDto registration,
+        String userName,
+        String studentId,
+        String eventTitle,
+        boolean alreadyCheckedIn
+    ) {}
+
     public record CreateUserRequest(
         @NotBlank String name,
         @NotBlank @Email String email,

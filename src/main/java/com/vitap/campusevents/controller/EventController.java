@@ -191,6 +191,48 @@ public class EventController {
         return RegistrationDto.from(regRepo.save(reg));
     }
 
+    @PostMapping("/events/{eventId}/checkin-by-code")
+    @Transactional
+    public QrCheckInResponse checkInByQrCode(
+        @RequestHeader(value = "X-Session-Id", required = false) String sessionId,
+        @PathVariable String eventId,
+        @Valid @RequestBody QrCheckInRequest req
+    ) {
+        sessionAuth.requireAdmin(sessionId);
+        String code = extractCodeFromQr(req.code());
+        EventRegistration reg = regRepo.findByEvent_IdAndPassCodeIgnoreCase(eventId, code)
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                "No registration found for QR code \"" + code + "\" in this event."));
+
+        boolean already = reg.isCheckedIn();
+        if (!already) {
+            reg.setCheckedIn(true);
+            reg = regRepo.save(reg);
+        }
+        return new QrCheckInResponse(
+            RegistrationDto.from(reg),
+            reg.getUser().getName(),
+            reg.getUser().getStudentId(),
+            reg.getEvent().getTitle(),
+            already
+        );
+    }
+
+    private String extractCodeFromQr(String raw) {
+        String s = raw == null ? "" : raw.trim();
+        int qIdx = s.indexOf("code=");
+        if (qIdx >= 0) {
+            String after = s.substring(qIdx + 5);
+            int amp = after.indexOf('&');
+            return (amp >= 0 ? after.substring(0, amp) : after).trim();
+        }
+        int slash = s.lastIndexOf('/');
+        if (s.startsWith("http") && slash >= 0 && slash < s.length() - 1) {
+            return s.substring(slash + 1).trim();
+        }
+        return s;
+    }
+
     @DeleteMapping("/registrations/{id}")
     public Map<String, Boolean> removeRegistration(
         @RequestHeader(value = "X-Session-Id", required = false) String sessionId,

@@ -750,7 +750,7 @@
     if (user && user.role === 'user') {
       if (reg) {
         footerHtml = `
-          <button type="button" class="btn btn-outline" data-action="open-pass" data-event-id="${escapeHtml(evt.id)}">View Event Pass</button>
+          <button type="button" class="btn btn-outline" data-action="open-pass" data-event-id="${escapeHtml(evt.id)}">Show QR Code</button>
           <button type="button" class="btn btn-danger" data-action="cancel-registration" data-event-id="${escapeHtml(evt.id)}">Cancel Registration</button>
         `;
       } else {
@@ -766,42 +766,57 @@
     openModal('Event Details', bodyHtml, footerHtml);
   }
 
+  function buildQrPayload(evt, reg) {
+    const { customDomain } = runtime.db.settings;
+    const urlPayload = `https://${customDomain}/checkin?code=${reg.passCode}`;
+    if (urlPayload.length <= 106) return urlPayload;
+    return `VITAP:${reg.passCode}`;
+  }
+
   function openPassModal(eventId) {
     const user = getCurrentUser();
     const evt = runtime.db.events.find((e) => e.id === eventId);
     if (!user || !evt) return;
     const reg = getUserRegistration(eventId, user.id);
     if (!reg) return;
-    const { pageName, customDomain } = runtime.db.settings;
+    const { pageName } = runtime.db.settings;
     const dateInfo = formatDateParts(evt.date);
+    const qrPayload = buildQrPayload(evt, reg);
+    const qrSvg = window.CampusQR
+      ? window.CampusQR.toSvg(qrPayload, { size: 204, fg: '#14213D', bg: '#FAF6EE' })
+      : `<div class="pass-code">${escapeHtml(reg.passCode)}</div>`;
 
     const bodyHtml = `
       <div class="pass-card">
         <div class="pass-header">
           <div>
-            <div style="font-size:0.74rem; text-transform:uppercase; letter-spacing:0.06em; opacity:0.8;">${escapeHtml(pageName)} · Digital Pass</div>
+            <div style="font-size:0.74rem; text-transform:uppercase; letter-spacing:0.06em; opacity:0.8;">${escapeHtml(pageName)} · Entry QR Ticket</div>
             <div style="font-family:var(--font-display); font-size:1.25rem; font-weight:700;">${escapeHtml(evt.title)}</div>
           </div>
           <span class="badge badge-cream">${reg.checkedIn ? 'Checked In' : 'Confirmed'}</span>
         </div>
         <div class="pass-body">
+          <div class="qr-ticket-center">
+            <div class="qr-svg-wrap">${qrSvg}</div>
+            <div class="pass-code">${escapeHtml(reg.passCode)}</div>
+            <div style="font-size:0.78rem; color:var(--navy-muted); text-align:center;">
+              Present or scan this QR code at the venue entrance for check-in.
+            </div>
+          </div>
           <div class="form-grid-2" style="font-size:0.88rem;">
             <div><strong>Attendee:</strong><br/>${escapeHtml(user.name)}</div>
             <div><strong>Campus ID:</strong><br/>${escapeHtml(user.studentId || 'Student')}</div>
-            <div><strong>Date & Time:</strong><br/>${escapeHtml(dateInfo.full)} · ${escapeHtml(formatTimeRange(evt.startTime, evt.endTime))}</div>
+            <div><strong>Date &amp; Time:</strong><br/>${escapeHtml(dateInfo.full)} · ${escapeHtml(formatTimeRange(evt.startTime, evt.endTime))}</div>
             <div><strong>Venue:</strong><br/>${escapeHtml(evt.venue)}</div>
-          </div>
-          <div class="pass-code">${escapeHtml(reg.passCode)}</div>
-          <div style="font-size:0.78rem; color:var(--navy-muted); text-align:center;">
-            Verified via <strong>https://${escapeHtml(customDomain)}/pass/${escapeHtml(reg.passCode)}</strong>
           </div>
         </div>
       </div>
     `;
 
-    openModal('Campus Event Pass', bodyHtml, `
+    openModal('Event Entry QR Code', bodyHtml, `
       <button type="button" class="btn btn-outline" data-action="close-modal">Close</button>
-      <button type="button" class="btn btn-primary" onclick="window.print()">Print Pass</button>
+      <button type="button" class="btn btn-outline" data-action="download-qr" data-event-id="${escapeHtml(evt.id)}">Download QR</button>
+      <button type="button" class="btn btn-primary" onclick="window.print()">Print QR</button>
     `);
   }
 
@@ -1225,7 +1240,7 @@
     let actionBtn = '';
     if (reg) {
       actionBtn = `
-        <button type="button" class="btn btn-outline btn-sm" data-action="open-pass" data-event-id="${escapeHtml(evt.id)}">View Pass</button>
+        <button type="button" class="btn btn-outline btn-sm" data-action="open-pass" data-event-id="${escapeHtml(evt.id)}">QR Code</button>
         <button type="button" class="btn btn-danger btn-sm" data-action="cancel-registration" data-event-id="${escapeHtml(evt.id)}">Cancel</button>
       `;
     } else {
@@ -1378,7 +1393,7 @@
       <section class="page-banner">
         <div>
           <h1>My Event Registrations</h1>
-          <p>Access your digital campus passes, verify check-in status, or update your RSVPs.</p>
+          <p>Carry your scannable entry QR codes, verify check-in status, or update your RSVPs.</p>
         </div>
         <button type="button" class="btn btn-cream" data-action="switch-user-tab" data-tab="events">Browse More Events</button>
       </section>
@@ -1393,7 +1408,7 @@
                     <th>Event</th>
                     <th>Date &amp; Time</th>
                     <th>Venue</th>
-                    <th>Pass Code</th>
+                    <th>QR Ticket Code</th>
                     <th>Check-In</th>
                     <th>Actions</th>
                   </tr>
@@ -1416,7 +1431,7 @@
                         <td>${reg.checkedIn ? '<span class="badge badge-open">Checked In</span>' : '<span class="badge badge-subtle">Confirmed</span>'}</td>
                         <td>
                           <div class="table-actions">
-                            <button type="button" class="btn btn-outline btn-sm" data-action="open-pass" data-event-id="${escapeHtml(evt.id)}">Event Pass</button>
+                            <button type="button" class="btn btn-outline btn-sm" data-action="open-pass" data-event-id="${escapeHtml(evt.id)}">QR Code</button>
                             <button type="button" class="btn btn-ghost btn-sm" data-action="view-event" data-event-id="${escapeHtml(evt.id)}">Details</button>
                             <button type="button" class="btn btn-danger btn-sm" data-action="cancel-registration" data-event-id="${escapeHtml(evt.id)}">Cancel</button>
                           </div>
@@ -1476,7 +1491,7 @@
                 <div style="display:flex; gap:8px;">
                   <button type="button" class="btn btn-outline btn-sm" data-action="view-event" data-event-id="${escapeHtml(evt.id)}">Details</button>
                   ${reg
-                    ? `<button type="button" class="btn btn-primary btn-sm" data-action="open-pass" data-event-id="${escapeHtml(evt.id)}">Pass</button>`
+                    ? `<button type="button" class="btn btn-primary btn-sm" data-action="open-pass" data-event-id="${escapeHtml(evt.id)}">QR Code</button>`
                     : `<button type="button" class="btn btn-primary btn-sm" data-action="register-event" data-event-id="${escapeHtml(evt.id)}" ${eff !== 'Open' ? 'disabled' : ''}>${eff === 'Open' ? 'Register' : eff}</button>`
                   }
                 </div>
@@ -1755,10 +1770,14 @@
           </div>
 
           <div class="toolbar" style="margin-bottom:14px;">
-            <div class="search-input-wrap" style="min-width:280px;">
+            <div class="search-input-wrap" style="min-width:240px;">
               <span class="search-icon" aria-hidden="true">&#128269;</span>
-              <input class="input" id="roster-search" type="search" value="${escapeHtml(runtime.rosterSearch)}" placeholder="Search name, email, ID, or pass..." />
+              <input class="input" id="roster-search" type="search" value="${escapeHtml(runtime.rosterSearch)}" placeholder="Search name, email, ID, or QR code..." />
             </div>
+            <form id="qr-checkin-form" class="qr-checkin-bar" data-event-id="${escapeHtml(activeEvt.id)}">
+              <input class="input" name="code" required placeholder="Scan or enter QR code (e.g. VITAP-1042)" />
+              <button type="submit" class="btn btn-primary btn-sm">Verify &amp; Check In</button>
+            </form>
           </div>
 
           <div class="table-wrap">
@@ -1767,7 +1786,7 @@
                 <tr>
                   <th>Participant</th>
                   <th>Student ID &amp; Dept</th>
-                  <th>Pass Code</th>
+                  <th>QR Code</th>
                   <th>Registered At</th>
                   <th>Check-In</th>
                   <th>Actions</th>
@@ -2227,6 +2246,18 @@
         openPassModal(target.dataset.eventId);
         break;
 
+      case 'download-qr': {
+        const user = getCurrentUser();
+        const evt = runtime.db.events.find((ev) => ev.id === target.dataset.eventId);
+        const reg = user && evt ? getUserRegistration(evt.id, user.id) : null;
+        if (user && evt && reg && window.CampusQR) {
+          const qrPayload = buildQrPayload(evt, reg);
+          window.CampusQR.downloadPng(qrPayload, `${reg.passCode}-qr-ticket.png`);
+          showToast('QR code PNG downloaded.');
+        }
+        break;
+      }
+
       case 'open-create-event':
         openEventFormModal(null);
         break;
@@ -2565,6 +2596,29 @@
         await refreshFromServer();
         closeModal();
         showToast('Campus profile updated!');
+        render();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+      return;
+    }
+
+    if (form.id === 'qr-checkin-form') {
+      const eventId = form.dataset.eventId;
+      const code = String(fd.get('code') || '').trim();
+      if (!code) return;
+      try {
+        const res = await apiJson(`/api/events/${encodeURIComponent(eventId)}/checkin-by-code`, {
+          method: 'POST',
+          body: JSON.stringify({ code })
+        });
+        await refreshFromServer();
+        form.reset();
+        showToast(
+          res.alreadyCheckedIn
+            ? `${res.userName} (${res.studentId}) is already checked in.`
+            : `Verified & checked in ${res.userName} (${res.studentId})!`
+        );
         render();
       } catch (err) {
         showToast(err.message, true);
